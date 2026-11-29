@@ -1,9 +1,9 @@
 id: IMP-WEB-017
 type: implementation
 title: Usage lines in the daily report (usage.mjs)
-body: 'infra/analytics-report/usage.mjs builds three Athena queries from the report date filter (likely humans, installer requests, lattice/* user agent requests), fetches recent Lattice releases from the GitHub API (null on failure, never throws), classifies installs into macOS/Linux, Windows and release tests, and formats the two lines; VERSION_CHECKS_LIVE marks whether version checks are measurable yet. index.mjs runs the queries in parallel and prints the lines after the health section. usage.test.mjs covers the SQL filters, the release window edges, GitHub failures and the zero/non-zero formatting; the stack test lists usage.mjs in the Lambda asset. Checked against real logs: 2026-11-21 gives 11 visitors and 0 installs plus 11 release tests; 2026-11-28 gives 3 visitors.'
+body: 'infra/analytics-report/usage.mjs builds three Athena queries from the report date filter (likely humans; installer GETs counted per minute and script, so results stay under the 1000-row page; lattice/* user agent requests), fetches recent Lattice release times from the GitHub API (null on failure, never throws), classifies installs into macOS/Linux, Windows and release tests, and formats the two lines; the version-check note shows only while the count is zero (forkzero/lattice#69). BOT_UA is the one bot pattern, shared with the report bot and user-agent sections in index.mjs. index.mjs runs the usage queries in parallel inside usageLines(), which never throws, so a usage failure prints "Usage unavailable" and the report still sends; runQuery fails clearly if a query outlives its polls. usage.test.mjs covers the date filter, release window edges, per-minute counts, GitHub failures and zero/non-zero formatting; the stack test lists usage.mjs in the Lambda asset. Checked against real logs: 2026-11-21 gives 11 visitors, 0 installs and 9 release tests (2 HEAD requests excluded); 2026-11-28 gives 3 visitors.'
 status: active
-version: 1.0.0
+version: 1.0.1
 created_at: 2026-11-29T18:30:35.600715+00:00
 created_by: agent:claude-opus-5-5
 requested_by: George Moon <george.moon@gmail.com>
@@ -11,12 +11,17 @@ meta:
   language: javascript
   files:
   - path: infra/analytics-report/usage.mjs
+    sha256: 1a8dca86edaf691af66fd2ccccf07713d6a528f4687318709f5c3f15dd207dc3
   - path: infra/analytics-report/usage.test.mjs
+    sha256: efd10fc72c9cbbc2a572e9e0fa5fbfbfb1e4b964c18ca83cf042d04ecd6d5503
   - path: infra/analytics-report/index.mjs
+    sha256: 4744c42a39aa4e8ef69daae8c91ccbed152bd4879889f8f5613494a2ff8c29a9
   - path: infra/test/monitoring-stack.test.ts
+    sha256: 9af4e2b67c4e1b011439c3c6c5fb24ad27cbad69b32060319f9b69979c82248e
   - path: docs/MONITORING.md
+    sha256: 773ebdda49679e32f0800375aa174dd958976c35e11e98a54db8bb46b1df37f4
   test_command: make pre-push
-  verified_at: 2026-11-29T18:30:42.799063+00:00
+  verified_at: 2026-11-29T19:12:40.240472+00:00
 edges:
   satisfies:
   - target: REQ-WEB-017

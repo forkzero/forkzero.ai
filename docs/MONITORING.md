@@ -67,8 +67,8 @@ the counts are zero (`infra/analytics-report/usage.mjs`):
   macOS/Linux and Windows. Downloads from 30 minutes before to 2 hours after
   a Lattice GitHub release are the release workflow's E2E tests and are
   shown separately. Version checks are requests with the CLI's `lattice/<version>`
-  user agent. The CLI still checks the GitHub API, so this reads 0 until a
-  CLI release checks forkzero.ai; then set `VERSION_CHECKS_LIVE` to `true`.
+  user agent. The CLI still checks the GitHub API, so this reads 0 (with a
+  note) until a CLI release checks forkzero.ai (forkzero/lattice#69).
 
 ## Alarms
 

@@ -11,22 +11,37 @@ meta:
   language: javascript
   files:
   - path: infra/analytics-report/checks.mjs
+    sha256: 357d70b4663125da9edd6ae8d2b2adfdcc24d03c5b1b118ccaddc4ddc1069536
   - path: infra/analytics-report/checks.test.mjs
+    sha256: c8583e13493b0b6e5c36978d95ca4f6bef1ae718a4e7bbf99da1a70a5c8ea2f6
   - path: infra/analytics-report/monitor.mjs
+    sha256: 423a16406efee14084d461e3abff4800dca5ddc700b07aaeb0fa60e7417660c6
   - path: infra/analytics-report/index.mjs
+    sha256: 4744c42a39aa4e8ef69daae8c91ccbed152bd4879889f8f5613494a2ff8c29a9
   - path: infra/lib/monitoring-stack.ts
+    sha256: 88c938255ab1869ea5f8b43bb71d59d7cee84e03292e9ca7ae2ada7bc3283356
   - path: infra/bin/forkzero-ai-infra.ts
+    sha256: 2d8bfb6ec6dc72d4e719b630be6b5a842e36c4bec0d31c17655a7dc436dcaea7
   - path: infra/test/monitoring-stack.test.ts
+    sha256: 9af4e2b67c4e1b011439c3c6c5fb24ad27cbad69b32060319f9b69979c82248e
   - path: infra/scripts/remove-legacy-analytics.sh
+    sha256: 6de84c88beaa958a292a9f97ea67fcf3b0db433883a63d7b84bab66c99bbd447
   - path: infra/setup-cloudfront.sh
+    sha256: be7c7f9c6947b8918902c31c03466943a1fe018d8f0b1d5b293aeaf0abfe8d5d
   - path: infra/cloudfront-site-paths.json
+    sha256: 85ce17a6766f0ee6f00f4946cf2025393748703add4acf183e09f0ba5528af0b
   - path: .github/workflows/deploy.yml
+    sha256: 21eaa50410e6597f17748ff45ca31cc0a4ff97f43c27dbe372b2087dd1295e5d
   - path: .github/workflows/ci.yml
+    sha256: 5285909154147398403119751e32a6de7e008d807247c5ca4b2fbbd1720da512
   - path: Makefile
+    sha256: b5eaed7e3d12968c32022f7fff0f2afbe8f34d5e63fcd9e1cafbbb05a0388a64
   - path: docs/MONITORING.md
+    sha256: 773ebdda49679e32f0800375aa174dd958976c35e11e98a54db8bb46b1df37f4
   - path: docs/ADDING_A_PRODUCT.md
+    sha256: 44d021fc69bc2014a85a3cac5ca811f1298fd76a9a19218bf8f26d38701f4e68
   test_command: make pre-push
-  verified_at: 2026-11-21T16:36:50.149347+00:00
+  verified_at: 2026-11-29T19:12:53.062547+00:00
 edges:
   satisfies:
   - target: REQ-WEB-015

@@ -6,21 +6,19 @@
  * formatting are pure so they can be tested without Athena.
  */
 
-export const LATTICE_REPO = "forkzero/lattice";
+const LATTICE_REPO = "forkzero/lattice";
 
-/**
- * False while the CLI still checks api.github.com for new versions, so
- * forkzero.ai never sees those checks. Flip to true once a CLI release checks
- * a forkzero.ai URL (with its `lattice/<version>` user agent).
- */
-export const VERSION_CHECKS_LIVE = false;
+/** Athena returns strings, and an empty result gives undefined. */
+const num = (v) => Number(v || 0);
 
 /** Install requests within this window around a release are the release workflow's E2E tests. */
 const RELEASE_TEST_BEFORE_MS = 30 * 60 * 1000;
 const RELEASE_TEST_AFTER_MS = 2 * 60 * 60 * 1000;
 
-const NON_HUMAN_UA =
-  "bot|crawl|spider|slurp|preview|headless|lighthouse|externalagent|scan|python|curl|wget|go-http|java|monitor|powershell";
+/** Crawlers and automated browsers; the report's bot sections use this too. Match against lower(cs_user_agent). */
+export const BOT_UA = "bot|crawl|spider|slurp|preview|headless|lighthouse|externalagent";
+/** Non-browser tools, also excluded from likely humans. */
+const TOOL_UA = "scan|python|curl|wget|go-http|java|monitor|powershell";
 
 /**
  * Likely humans: browser user agents (not bots or tools), not probe IPs (more
@@ -38,7 +36,7 @@ export function humansSql(dateFilter) {
     browsers AS (
       SELECT * FROM day
       WHERE cs_user_agent LIKE 'Mozilla/%'
-        AND NOT regexp_like(lower(url_decode(cs_user_agent)), '${NON_HUMAN_UA}')
+        AND NOT regexp_like(lower(cs_user_agent), '${BOT_UA}|${TOOL_UA}')
         AND c_ip NOT IN (SELECT c_ip FROM probes)
     ),
     js_ips AS (SELECT DISTINCT c_ip FROM browsers WHERE cs_uri_stem LIKE '/assets/%.js'),
@@ -53,16 +51,20 @@ export function humansSql(dateFilter) {
   `;
 }
 
-/** Installer downloads by an installing client (curl, wget, PowerShell), one row per request. */
+/**
+ * Installer downloads by an installing client (curl, wget, PowerShell),
+ * counted per minute and script so the result stays small (Athena returns at
+ * most 1000 rows per page).
+ */
 export function installsSql(dateFilter) {
   return `
-    SELECT "date" AS day, "time" AS time, cs_uri_stem AS uri
+    SELECT CAST("date" AS varchar) AS day, substr("time", 1, 5) AS minute, cs_uri_stem AS uri, COUNT(*) AS n
     FROM cloudfront_logs
     WHERE ${dateFilter}
       AND cs_uri_stem IN ('/lattice/install.sh', '/lattice/install.ps1')
-      AND sc_status = 200
-      AND (cs_user_agent LIKE 'curl/%' OR cs_user_agent LIKE 'Wget/%'
-        OR url_decode(cs_user_agent) LIKE '%PowerShell%')
+      AND cs_method = 'GET' AND sc_status = 200
+      AND (cs_user_agent LIKE 'curl/%' OR cs_user_agent LIKE 'Wget/%' OR cs_user_agent LIKE '%PowerShell%')
+    GROUP BY 1, 2, 3
   `;
 }
 
@@ -76,7 +78,7 @@ export function versionChecksSql(dateFilter) {
 }
 
 /**
- * Recent Lattice releases ([{ tag, publishedAt: Date }]), or null if GitHub
+ * Publish times (epoch ms) of recent Lattice releases, or null if GitHub
  * can't be reached. Never throws.
  */
 export async function fetchRecentReleases(fetchImpl = fetch) {
@@ -87,9 +89,7 @@ export async function fetchRecentReleases(fetchImpl = fetch) {
     });
     if (!res.ok) return null;
     const releases = await res.json();
-    return releases
-      .filter((r) => r.published_at)
-      .map((r) => ({ tag: r.tag_name, publishedAt: new Date(r.published_at) }));
+    return releases.filter((r) => r.published_at).map((r) => Date.parse(r.published_at));
   } catch {
     return null;
   }
@@ -97,46 +97,47 @@ export async function fetchRecentReleases(fetchImpl = fetch) {
 
 /**
  * Splits install requests into real installs and release E2E tests.
- * rows: [{ day: 'YYYY-MM-DD', time: 'HH:MM:SS', uri }] (UTC, from CloudFront).
- * releases: from fetchRecentReleases, or null when unknown (nothing is excluded).
+ * rows: [{ day: 'YYYY-MM-DD', minute: 'HH:MM', uri, n }] (UTC, from installsSql).
+ * releases: from fetchRecentReleases, or null when unknown (nothing is
+ * excluded, and `filtered` is false).
  */
 export function classifyInstalls(rows, releases) {
-  const result = { unix: 0, windows: 0, releaseTests: 0 };
+  const result = { unix: 0, windows: 0, releaseTests: 0, filtered: releases !== null };
+  const published = releases ?? [];
   for (const row of rows) {
-    const at = new Date(`${row.day}T${row.time}Z`).getTime();
-    const duringRelease = (releases || []).some((r) => {
-      const published = r.publishedAt.getTime();
-      return at >= published - RELEASE_TEST_BEFORE_MS && at <= published + RELEASE_TEST_AFTER_MS;
-    });
-    if (duringRelease) result.releaseTests++;
-    else if (row.uri.endsWith(".ps1")) result.windows++;
-    else result.unix++;
+    const at = Date.parse(`${row.day}T${row.minute}Z`);
+    const n = num(row.n);
+    const duringRelease = published.some(
+      (p) => at >= p - RELEASE_TEST_BEFORE_MS && at <= p + RELEASE_TEST_AFTER_MS,
+    );
+    if (duringRelease) result.releaseTests += n;
+    else if (row.uri.endsWith(".ps1")) result.windows += n;
+    else result.unix += n;
   }
   return result;
 }
 
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 
 /**
  * humans: { visitors, page_views }; installs: classifyInstalls result;
- * versionChecks: { checks, machines }; releasesKnown: false if GitHub was unreachable.
+ * versionChecks: { checks, machines }.
  */
-export function formatUsage({ humans, installs, versionChecks, releasesKnown = true, versionChecksLive = VERSION_CHECKS_LIVE }) {
-  const visitors = Number(humans?.visitors || 0);
-  const views = Number(humans?.page_views || 0);
-  const humansLine = `Likely humans: ${plural(visitors, "visitor")}, ${plural(views, "page view")}`;
+export function formatUsage({ humans, installs, versionChecks }) {
+  const humansLine = `Likely humans: ${plural(num(humans?.visitors), "visitor")}, ${plural(num(humans?.page_views), "page view")}`;
 
   const total = installs.unix + installs.windows;
   let installPart = plural(total, "install");
   if (total) installPart += ` (${installs.unix} macOS/Linux, ${installs.windows} Windows)`;
   if (installs.releaseTests) installPart += `, +${plural(installs.releaseTests, "release test")}`;
-  if (!releasesKnown) installPart += " (release tests not filtered: GitHub unreachable)";
+  if (!installs.filtered) installPart += " (release tests not filtered: GitHub API unavailable)";
 
-  const checks = Number(versionChecks?.checks || 0);
-  const machines = Number(versionChecks?.machines || 0);
+  const checks = num(versionChecks?.checks);
   let checkPart = plural(checks, "version check");
-  if (checks) checkPart += ` from ${plural(machines, "machine")}`;
-  if (!versionChecksLive) checkPart += " (CLI still checks GitHub directly)";
+  // Until forkzero/lattice#69 ships, the CLI checks GitHub, so zero is expected
+  if (checks) checkPart += ` from ${plural(num(versionChecks?.machines), "machine")}`;
+  else checkPart += " (CLI still checks GitHub, lattice#69)";
 
   return [humansLine, `Lattice CLI: ${installPart} | ${checkPart}`];
 }

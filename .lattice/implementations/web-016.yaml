@@ -11,14 +11,21 @@ meta:
   language: typescript
   files:
   - path: infra/lib/ci-bootstrap-stack.ts
+    sha256: ad53d8fc18d8eb764ef482ddc1fb93b0303d7ff58fdef7c6d43b6c848de80f02
   - path: infra/test/ci-bootstrap-stack.test.ts
+    sha256: ce112bd3e3773441dfe2eedf974787d3ae773d28ea28522f4c45772cb71c385f
   - path: infra/bin/forkzero-ai-infra.ts
+    sha256: 2d8bfb6ec6dc72d4e719b630be6b5a842e36c4bec0d31c17655a7dc436dcaea7
   - path: .github/workflows/infra.yml
+    sha256: 417688a48264c342bc8db2256389b3a1d3d8de0b209eb546ddccc1671e0e3774
   - path: infra/README.md
+    sha256: 838fff9c99d4ba5a88746e5a75f891d56fcbf5a5571a4311e694b00d9f45e7ab
   - path: Makefile
+    sha256: b5eaed7e3d12968c32022f7fff0f2afbe8f34d5e63fcd9e1cafbbb05a0388a64
   - path: docs/MONITORING.md
+    sha256: 773ebdda49679e32f0800375aa174dd958976c35e11e98a54db8bb46b1df37f4
   test_command: make pre-push
-  verified_at: 2026-11-21T16:36:50.139998+00:00
+  verified_at: 2026-11-29T19:13:06.697717+00:00
 edges:
   satisfies:
   - target: REQ-WEB-016

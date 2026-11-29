@@ -32,6 +32,8 @@ import {
   fetchRecentReleases,
   classifyInstalls,
   formatUsage,
+  plural,
+  BOT_UA,
 } from "./usage.mjs";
 
 const athena = new AthenaClient();
@@ -70,6 +72,7 @@ async function runQuery(sql) {
       throw new Error(`Query ${state}: ${reason}`);
     }
     await sleep(POLL_INTERVAL_MS);
+    if (i === MAX_POLLS - 1) throw new Error(`Query still running after ${MAX_POLLS}s`);
   }
 
   const results = await athena.send(
@@ -120,19 +123,7 @@ async function buildReport(dateOverride) {
   // Exclude the 5-minute monitor's own requests (user agent from checks.mjs)
   const dateFilter = `"date" = DATE '${dateStr}' AND cs_user_agent NOT LIKE 'forkzero-monitor%'`;
 
-  // Usage: likely humans, Lattice installs and version checks
-  const [humans, installRows, versionChecks, releases] = await Promise.all([
-    runQuery(humansSql(dateFilter)),
-    runQuery(installsSql(dateFilter)),
-    runQuery(versionChecksSql(dateFilter)),
-    fetchRecentReleases(),
-  ]);
-  const usage = formatUsage({
-    humans: humans[0],
-    installs: classifyInstalls(installRows, releases),
-    versionChecks: versionChecks[0],
-    releasesKnown: releases !== null,
-  });
+  const usage = await usageLines(dateFilter);
 
   // 1. Overview: requests, unique IPs, bandwidth
   const overview = await runQuery(`
@@ -210,11 +201,7 @@ async function buildReport(dateOverride) {
     SELECT cs_user_agent AS useragent, COUNT(*) AS hits
     FROM cloudfront_logs
     WHERE ${dateFilter}
-      AND cs_user_agent NOT LIKE '%bot%'
-      AND cs_user_agent NOT LIKE '%Bot%'
-      AND cs_user_agent NOT LIKE '%spider%'
-      AND cs_user_agent NOT LIKE '%crawl%'
-      AND cs_user_agent NOT LIKE '%Crawl%'
+      AND NOT regexp_like(lower(cs_user_agent), '${BOT_UA}')
     GROUP BY cs_user_agent
     ORDER BY hits DESC
     LIMIT 5
@@ -225,11 +212,7 @@ async function buildReport(dateOverride) {
     SELECT cs_user_agent AS bot, COUNT(*) AS hits
     FROM cloudfront_logs
     WHERE ${dateFilter}
-      AND (cs_user_agent LIKE '%bot%'
-        OR cs_user_agent LIKE '%Bot%'
-        OR cs_user_agent LIKE '%spider%'
-        OR cs_user_agent LIKE '%crawl%'
-        OR cs_user_agent LIKE '%Crawl%')
+      AND regexp_like(lower(cs_user_agent), '${BOT_UA}')
     GROUP BY cs_user_agent
     ORDER BY hits DESC
     LIMIT 5
@@ -313,6 +296,25 @@ async function buildReport(dateOverride) {
   return { report: lines.join("\n"), failing: health.failing };
 }
 
+/** Likely humans, Lattice installs and version checks. Never throws, so the report still sends. */
+async function usageLines(dateFilter) {
+  try {
+    const [humans, installRows, versionChecks, releases] = await Promise.all([
+      runQuery(humansSql(dateFilter)),
+      runQuery(installsSql(dateFilter)),
+      runQuery(versionChecksSql(dateFilter)),
+      fetchRecentReleases(),
+    ]);
+    return formatUsage({
+      humans: humans[0],
+      installs: classifyInstalls(installRows, releases),
+      versionChecks: versionChecks[0],
+    });
+  } catch (err) {
+    return [`Usage unavailable: ${err?.message || err}`];
+  }
+}
+
 /** Current health (checked now, not for the report date). Never throws. */
 async function checkHealth() {
   try {
@@ -333,7 +335,7 @@ export async function handler(event) {
       Message: report,
       Subject: failing
         ? // SNS subjects must be ASCII
-          `[ALERT] forkzero.ai: ${failing} health check${failing === 1 ? "" : "s"} failing`
+          `[ALERT] forkzero.ai: ${plural(failing, "health check")} failing`
         : "forkzero.ai daily analytics",
     })
   );
