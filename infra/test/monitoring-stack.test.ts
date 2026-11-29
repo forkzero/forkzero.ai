@@ -74,6 +74,7 @@ describe('functions', () => {
       'analytics-report/checks.mjs',
       'analytics-report/index.mjs',
       'analytics-report/monitor.mjs',
+      'analytics-report/usage.mjs',
       'cloudfront-site-paths.json',
       'cloudfront-url-rewrite.js',
     ])

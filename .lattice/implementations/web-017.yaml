@@ -1,0 +1,24 @@
+id: IMP-WEB-017
+type: implementation
+title: Usage lines in the daily report (usage.mjs)
+body: 'infra/analytics-report/usage.mjs builds three Athena queries from the report date filter (likely humans, installer requests, lattice/* user agent requests), fetches recent Lattice releases from the GitHub API (null on failure, never throws), classifies installs into macOS/Linux, Windows and release tests, and formats the two lines; VERSION_CHECKS_LIVE marks whether version checks are measurable yet. index.mjs runs the queries in parallel and prints the lines after the health section. usage.test.mjs covers the SQL filters, the release window edges, GitHub failures and the zero/non-zero formatting; the stack test lists usage.mjs in the Lambda asset. Checked against real logs: 2026-11-21 gives 11 visitors and 0 installs plus 11 release tests; 2026-11-28 gives 3 visitors.'
+status: active
+version: 1.0.0
+created_at: 2026-11-29T18:30:35.600715+00:00
+created_by: agent:claude-opus-5-5
+requested_by: George Moon <george.moon@gmail.com>
+meta:
+  language: javascript
+  files:
+  - path: infra/analytics-report/usage.mjs
+  - path: infra/analytics-report/usage.test.mjs
+  - path: infra/analytics-report/index.mjs
+  - path: infra/test/monitoring-stack.test.ts
+  - path: docs/MONITORING.md
+  test_command: make pre-push
+  verified_at: 2026-11-29T18:30:42.799063+00:00
+edges:
+  satisfies:
+  - target: REQ-WEB-017
+    version: 1.0.0
+    rationale: tests pass

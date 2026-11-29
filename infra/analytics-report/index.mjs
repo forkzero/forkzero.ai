@@ -6,7 +6,8 @@
  *
  * Opens with the health checks from monitor.mjs (sitemap pages, installer,
  * redirects, 404 page, subscribe API, TLS, CloudFront drift); any failure is
- * listed first and flagged in the subject line.
+ * listed first and flagged in the subject line. Then usage (usage.mjs): likely
+ * human visitors, Lattice CLI installs and version checks, even when zero.
  *
  * Environment variables:
  *   SNS_TOPIC_ARN   — ARN of the SNS topic to publish to
@@ -24,6 +25,14 @@ import {
 import { SNSClient, PublishCommand } from "@aws-sdk/client-sns";
 import { runAllChecks } from "./monitor.mjs";
 import { formatHealth } from "./checks.mjs";
+import {
+  humansSql,
+  installsSql,
+  versionChecksSql,
+  fetchRecentReleases,
+  classifyInstalls,
+  formatUsage,
+} from "./usage.mjs";
 
 const athena = new AthenaClient();
 const sns = new SNSClient();
@@ -110,6 +119,20 @@ async function buildReport(dateOverride) {
     : yesterday();
   // Exclude the 5-minute monitor's own requests (user agent from checks.mjs)
   const dateFilter = `"date" = DATE '${dateStr}' AND cs_user_agent NOT LIKE 'forkzero-monitor%'`;
+
+  // Usage: likely humans, Lattice installs and version checks
+  const [humans, installRows, versionChecks, releases] = await Promise.all([
+    runQuery(humansSql(dateFilter)),
+    runQuery(installsSql(dateFilter)),
+    runQuery(versionChecksSql(dateFilter)),
+    fetchRecentReleases(),
+  ]);
+  const usage = formatUsage({
+    humans: humans[0],
+    installs: classifyInstalls(installRows, releases),
+    versionChecks: versionChecks[0],
+    releasesKnown: releases !== null,
+  });
 
   // 1. Overview: requests, unique IPs, bandwidth
   const overview = await runQuery(`
@@ -222,7 +245,7 @@ async function buildReport(dateOverride) {
   `);
 
   // Format report
-  const lines = [`forkzero.ai — ${display}`, "", ...health.lines, ""];
+  const lines = [`forkzero.ai — ${display}`, "", ...health.lines, "", ...usage, ""];
   lines.push(`Requests: ${total} | Unique IPs: ${unique} | Bandwidth: ${formatBytes(totalBytes)}`);
 
   // Status codes
