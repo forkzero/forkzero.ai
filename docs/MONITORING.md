@@ -72,6 +72,28 @@ the counts are zero (`infra/analytics-report/usage.mjs`):
   after a Lattice GitHub release (the release workflow's E2E tests). The
   release-time rule goes once all Lattice workflows send `lattice-ci/` (forkzero/lattice#71).
 
+## Querying the logs yourself
+
+The stack has a read-only role, `forkzero-analytics-readonly`, for ad-hoc Athena
+queries over the CloudFront logs. It can run queries in the `primary`
+workgroup, read the `forkzero` Glue catalog and the log bucket, and write only
+query results to `forkzero-athena-results`. Only IAM Identity Center (SSO) roles
+in the account can assume it, and there are no IAM users or access keys. Add a
+profile that assumes it from your SSO profile (the ARN is the stack's
+`AnalyticsRoleArn` output):
+
+```ini
+[profile forkzero-analytics]
+role_arn = arn:aws:iam::<account>:role/forkzero-analytics-readonly
+source_profile = org-management
+region = us-east-1
+```
+
+Then run `aws --profile forkzero-analytics athena start-query-execution ...`.
+Sessions last up to an hour (role chaining caps it there). Always pass
+`--profile`; the commands below assume an SSO profile with access to the logs
+and Lambdas.
+
 ## Alarms
 
 | Alarm | Fires when | Clears |

@@ -157,3 +157,50 @@ describe('permissions', () => {
     })
   })
 })
+
+describe('analytics read-only role', () => {
+  const roleStatements = () => {
+    const policies = Object.values(template.findResources('AWS::IAM::Policy')).filter((p) =>
+      JSON.stringify(p.Properties.Roles ?? []).includes('AnalyticsReadOnlyRole'),
+    )
+    expect(policies).toHaveLength(1)
+    return policies[0].Properties.PolicyDocument.Statement as { Action: string | string[]; Resource: string | string[] }[]
+  }
+  const asList = (v: string | string[]) => (Array.isArray(v) ? v : [v])
+
+  it('can only be assumed by SSO roles in this account', () => {
+    template.hasResourceProperties('AWS::IAM::Role', {
+      RoleName: 'forkzero-analytics-readonly',
+      MaxSessionDuration: 3600,
+      AssumeRolePolicyDocument: {
+        Statement: [
+          Match.objectLike({
+            Action: 'sts:AssumeRole',
+            Principal: { AWS: Match.objectLike({ 'Fn::Join': Match.arrayWith([Match.arrayWith([':iam::111111111111:root'])]) }) },
+            Condition: {
+              ArnLike: { 'aws:PrincipalArn': 'arn:aws:iam::111111111111:role/aws-reserved/sso.amazonaws.com/*' },
+            },
+          }),
+        ],
+      },
+    })
+  })
+
+  it('reads the catalog and logs, and writes only to the results bucket', () => {
+    const statements = roleStatements()
+    const actions = statements.flatMap((s) => asList(s.Action))
+    expect(actions.every((a) => /^(athena|glue|s3):/.test(a) && !a.includes('*'))).toBe(true)
+    expect(actions.filter((a) => a.startsWith('glue:')).every((a) => a.startsWith('glue:Get'))).toBe(true)
+
+    const writes = statements.filter((s) => asList(s.Action).some((a) => /^s3:(Put|Delete|Abort)/.test(a)))
+    expect(writes.flatMap((s) => asList(s.Resource))).toEqual([
+      'arn:aws:s3:::forkzero-athena-results',
+      'arn:aws:s3:::forkzero-athena-results/*',
+    ])
+    expect(actions.some((a) => a.startsWith('s3:Delete'))).toBe(false)
+  })
+
+  it('is an output, so the profile can be configured from it', () => {
+    template.hasOutput('AnalyticsRoleArn', {})
+  })
+})

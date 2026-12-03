@@ -17,11 +17,11 @@ meta:
   - path: infra/analytics-report/index.mjs
     sha256: c9ab0fa8483558e4e5c3c795a17ca8c6b6b1f1ab438a7b8e805e979a6c02b926
   - path: infra/test/monitoring-stack.test.ts
-    sha256: 9af4e2b67c4e1b011439c3c6c5fb24ad27cbad69b32060319f9b69979c82248e
+    sha256: 7c079c73925db75229a124acd1c303b422c423529bdb7214c0d17d37e7be43f9
   - path: docs/MONITORING.md
-    sha256: bba1534e4528d8c3a8b5c82e14ca9721f6ff463e4e71e0e9419840ec0f8acb13
+    sha256: f9b49a4dbb54057645dd13ce7e05cb7239d2a65afe54b8995af8fd54c1a3a74b
   test_command: make pre-push
-  verified_at: 2026-12-03T19:27:38.251229+00:00
+  verified_at: 2026-12-03T21:11:56.317717+00:00
 edges:
   satisfies:
   - target: REQ-WEB-017

@@ -16,6 +16,56 @@ const INFRA_DIR = fileURLToPath(new URL('..', import.meta.url))
 
 export const ALERTS_TOPIC_NAME = 'forkzero-alerts'
 export const METRIC_NAMESPACE = 'Forkzero/Monitor'
+export const ANALYTICS_ROLE_NAME = 'forkzero-analytics-readonly'
+
+const LOGS_BUCKET = 'forkzero-web-prod-logs'
+const RESULTS_BUCKET = 'forkzero-athena-results'
+
+/**
+ * Athena over the CloudFront logs: run queries in the primary workgroup, read
+ * the forkzero Glue catalog and the log bucket, and write only to the results
+ * bucket. `interactive` adds what a person needs on top of the daily report
+ * (listing and stopping queries, listing tables).
+ */
+function athenaStatements(account: string, region: string, { interactive = false } = {}): iam.PolicyStatement[] {
+  const athena = ['athena:StartQueryExecution', 'athena:GetQueryExecution', 'athena:GetQueryResults']
+  const glue = ['glue:GetDatabase', 'glue:GetTable', 'glue:GetPartition', 'glue:GetPartitions']
+  if (interactive) {
+    athena.push(
+      'athena:StopQueryExecution',
+      'athena:ListQueryExecutions',
+      'athena:BatchGetQueryExecution',
+      'athena:GetWorkGroup',
+    )
+    glue.push('glue:GetDatabases', 'glue:GetTables')
+  }
+  return [
+    new iam.PolicyStatement({
+      sid: 'Athena',
+      actions: athena,
+      resources: [`arn:aws:athena:${region}:${account}:workgroup/primary`],
+    }),
+    new iam.PolicyStatement({
+      sid: 'GlueCatalog',
+      actions: glue,
+      resources: [
+        `arn:aws:glue:${region}:${account}:catalog`,
+        `arn:aws:glue:${region}:${account}:database/forkzero`,
+        `arn:aws:glue:${region}:${account}:table/forkzero/${interactive ? '*' : 'cloudfront_logs'}`,
+      ],
+    }),
+    new iam.PolicyStatement({
+      sid: 'ReadLogs',
+      actions: ['s3:GetObject', 's3:ListBucket', 's3:GetBucketLocation'],
+      resources: [`arn:aws:s3:::${LOGS_BUCKET}`, `arn:aws:s3:::${LOGS_BUCKET}/*`],
+    }),
+    new iam.PolicyStatement({
+      sid: 'AthenaResults',
+      actions: ['s3:GetObject', 's3:PutObject', 's3:ListBucket', 's3:GetBucketLocation', 's3:AbortMultipartUpload'],
+      resources: [`arn:aws:s3:::${RESULTS_BUCKET}`, `arn:aws:s3:::${RESULTS_BUCKET}/*`],
+    }),
+  ]
+}
 
 export interface MonitoringStackProps extends cdk.StackProps {
   /** Email for the daily analytics report. */
@@ -37,6 +87,7 @@ export interface MonitoringStackProps extends cdk.StackProps {
 export class MonitoringStack extends cdk.Stack {
   readonly alertsTopic: sns.Topic
   readonly reportTopic: sns.Topic
+  readonly analyticsRole: iam.Role
 
   constructor(scope: Construct, id: string, props: MonitoringStackProps) {
     super(scope, id, props)
@@ -101,7 +152,7 @@ export class MonitoringStack extends cdk.Stack {
     const dailyReport = makeFunction('DailyReport', 'forkzero-daily-report', 'analytics-report/index.handler', cdk.Duration.minutes(2), {
       SNS_TOPIC_ARN: this.reportTopic.topicArn,
       ATHENA_DATABASE: 'forkzero',
-      ATHENA_OUTPUT: 's3://forkzero-athena-results/',
+      ATHENA_OUTPUT: `s3://${RESULTS_BUCKET}/`,
     })
     const monitor = makeFunction('Monitor', 'forkzero-monitor', 'analytics-report/monitor.handler', cdk.Duration.minutes(1))
 
@@ -130,38 +181,22 @@ export class MonitoringStack extends cdk.Stack {
 
     // Daily report: Athena over the CloudFront logs, then email.
     this.reportTopic.grantPublish(dailyReport)
-    dailyReport.addToRolePolicy(
-      new iam.PolicyStatement({
-        sid: 'Athena',
-        actions: ['athena:StartQueryExecution', 'athena:GetQueryExecution', 'athena:GetQueryResults'],
-        resources: [`arn:aws:athena:${region}:${account}:workgroup/primary`],
+    for (const statement of athenaStatements(account, region)) dailyReport.addToRolePolicy(statement)
+
+    // ---- Read-only analytics role for people (SSO), not the Lambda ----
+    // Same Athena access as the daily report, plus listing queries and tables.
+    // Assumable only by IAM Identity Center (SSO) roles in this account; no users or keys.
+    this.analyticsRole = new iam.Role(this, 'AnalyticsReadOnlyRole', {
+      roleName: ANALYTICS_ROLE_NAME,
+      description: 'Read-only Athena over forkzero.ai CloudFront logs (writes only query results). Assumed from SSO.',
+      assumedBy: new iam.AccountPrincipal(account).withConditions({
+        ArnLike: { 'aws:PrincipalArn': `arn:aws:iam::${account}:role/aws-reserved/sso.amazonaws.com/*` },
       }),
-    )
-    dailyReport.addToRolePolicy(
-      new iam.PolicyStatement({
-        sid: 'GlueCatalog',
-        actions: ['glue:GetDatabase', 'glue:GetTable', 'glue:GetPartition', 'glue:GetPartitions'],
-        resources: [
-          `arn:aws:glue:${region}:${account}:catalog`,
-          `arn:aws:glue:${region}:${account}:database/forkzero`,
-          `arn:aws:glue:${region}:${account}:table/forkzero/cloudfront_logs`,
-        ],
-      }),
-    )
-    dailyReport.addToRolePolicy(
-      new iam.PolicyStatement({
-        sid: 'ReadLogs',
-        actions: ['s3:GetObject', 's3:ListBucket', 's3:GetBucketLocation'],
-        resources: ['arn:aws:s3:::forkzero-web-prod-logs', 'arn:aws:s3:::forkzero-web-prod-logs/*'],
-      }),
-    )
-    dailyReport.addToRolePolicy(
-      new iam.PolicyStatement({
-        sid: 'AthenaResults',
-        actions: ['s3:GetObject', 's3:PutObject', 's3:ListBucket', 's3:GetBucketLocation', 's3:AbortMultipartUpload'],
-        resources: ['arn:aws:s3:::forkzero-athena-results', 'arn:aws:s3:::forkzero-athena-results/*'],
-      }),
-    )
+      maxSessionDuration: cdk.Duration.hours(1),
+    })
+    for (const statement of athenaStatements(account, region, { interactive: true })) {
+      this.analyticsRole.addToPolicy(statement)
+    }
 
     // ---- Schedules ----
     new events.Rule(this, 'DailyReportSchedule', {
@@ -239,5 +274,6 @@ export class MonitoringStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, 'AlertsTopicArn', { value: this.alertsTopic.topicArn })
     new cdk.CfnOutput(this, 'ReportTopicArn', { value: this.reportTopic.topicArn })
+    new cdk.CfnOutput(this, 'AnalyticsRoleArn', { value: this.analyticsRole.roleArn })
   }
 }
