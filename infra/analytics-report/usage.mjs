@@ -11,7 +11,7 @@ const LATTICE_REPO = "forkzero/lattice";
 /** Athena returns strings, and an empty result gives undefined. */
 const num = (v) => Number(v || 0);
 
-/** Install requests within this window around a release are the release workflow's E2E tests. */
+/** Requests within this window around a release are the release workflow's E2E tests. */
 const RELEASE_TEST_BEFORE_MS = 30 * 60 * 1000;
 const RELEASE_TEST_AFTER_MS = 2 * 60 * 60 * 1000;
 
@@ -51,29 +51,45 @@ export function humansSql(dateFilter) {
   `;
 }
 
+/** A request's time in epoch seconds (the log's date and time are UTC). */
+const REQUEST_EPOCH = `to_unixtime(from_iso8601_timestamp(concat(CAST("date" AS varchar), 'T', "time", 'Z')))`;
+
 /**
- * Installer downloads by an installing client (curl, wget, PowerShell),
- * counted per minute and script so the result stays small (Athena returns at
- * most 1000 rows per page).
+ * SQL boolean: the request came from Lattice CI. Lattice workflows identify
+ * themselves with a `lattice-ci/` user agent; until they all do, requests from
+ * 30 minutes before to 2 hours after a release count as the release's E2E tests.
+ * releases: epoch ms from fetchRecentReleases, or null when unknown.
  */
-export function installsSql(dateFilter) {
+export function ciSql(releases) {
+  const windows = (releases ?? [])
+    .filter(Number.isFinite)
+    .map((p) => `${REQUEST_EPOCH} BETWEEN ${(p - RELEASE_TEST_BEFORE_MS) / 1000} AND ${(p + RELEASE_TEST_AFTER_MS) / 1000}`);
+  return `(${["cs_user_agent LIKE 'lattice-ci/%'", ...windows].join(" OR ")})`;
+}
+
+/** Installer downloads by an installing client (curl, wget, PowerShell) or Lattice CI. */
+export function installsSql(dateFilter, releases) {
   return `
-    SELECT CAST("date" AS varchar) AS day, substr("time", 1, 5) AS minute, cs_uri_stem AS uri, COUNT(*) AS n
+    SELECT ${ciSql(releases)} AS ci, cs_uri_stem AS uri, COUNT(*) AS n
     FROM cloudfront_logs
     WHERE ${dateFilter}
       AND cs_uri_stem IN ('/lattice/install.sh', '/lattice/install.ps1')
       AND cs_method = 'GET' AND sc_status = 200
-      AND (cs_user_agent LIKE 'curl/%' OR cs_user_agent LIKE 'Wget/%' OR cs_user_agent LIKE '%PowerShell%')
-    GROUP BY 1, 2, 3
+      AND (cs_user_agent LIKE 'curl/%' OR cs_user_agent LIKE 'Wget/%' OR cs_user_agent LIKE '%PowerShell%'
+           OR cs_user_agent LIKE 'lattice-ci/%')
+    GROUP BY 1, 2
   `;
 }
 
-/** Version checks are requests with the CLI's own user agent (`lattice/<version>`). */
-export function versionChecksSql(dateFilter) {
+/** Version checks: the CLI (`lattice/<version>`) fetching latest.json, split into users and CI. */
+export function versionChecksSql(dateFilter, releases) {
   return `
-    SELECT COUNT(*) AS checks, COUNT(DISTINCT c_ip) AS machines
+    SELECT ${ciSql(releases)} AS ci, COUNT(*) AS checks, COUNT(DISTINCT c_ip) AS machines
     FROM cloudfront_logs
-    WHERE ${dateFilter} AND cs_user_agent LIKE 'lattice/%'
+    WHERE ${dateFilter}
+      AND cs_uri_stem = '/lattice/latest.json'
+      AND (cs_user_agent LIKE 'lattice/%' OR cs_user_agent LIKE 'lattice-ci/%')
+    GROUP BY 1
   `;
 }
 
@@ -95,49 +111,46 @@ export async function fetchRecentReleases(fetchImpl = fetch) {
   }
 }
 
-/**
- * Splits install requests into real installs and release E2E tests.
- * rows: [{ day: 'YYYY-MM-DD', minute: 'HH:MM', uri, n }] (UTC, from installsSql).
- * releases: from fetchRecentReleases, or null when unknown (nothing is
- * excluded, and `filtered` is false).
- */
-export function classifyInstalls(rows, releases) {
-  const result = { unix: 0, windows: 0, releaseTests: 0, filtered: releases !== null };
-  const published = releases ?? [];
+/** Athena returns booleans as the strings "true" / "false". */
+const isCi = (row) => row.ci === "true";
+
+/** Sums installsSql rows into { unix, windows, ci }. */
+export function summarizeInstalls(rows) {
+  const result = { unix: 0, windows: 0, ci: 0 };
   for (const row of rows) {
-    const at = Date.parse(`${row.day}T${row.minute}Z`);
-    const n = num(row.n);
-    const duringRelease = published.some(
-      (p) => at >= p - RELEASE_TEST_BEFORE_MS && at <= p + RELEASE_TEST_AFTER_MS,
-    );
-    if (duringRelease) result.releaseTests += n;
-    else if (row.uri.endsWith(".ps1")) result.windows += n;
-    else result.unix += n;
+    const key = isCi(row) ? "ci" : row.uri.endsWith(".ps1") ? "windows" : "unix";
+    result[key] += num(row.n);
   }
   return result;
 }
 
+/** Splits versionChecksSql rows into { checks, machines, ci }. */
+export function summarizeVersionChecks(rows) {
+  const users = rows.find((r) => !isCi(r));
+  const ci = rows.find(isCi);
+  return { checks: num(users?.checks), machines: num(users?.machines), ci: num(ci?.checks) };
+}
+
 export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-
 /**
- * humans: { visitors, page_views }; installs: classifyInstalls result;
- * versionChecks: { checks, machines }.
+ * humans: { visitors, page_views }; installs: summarizeInstalls result;
+ * versionChecks: summarizeVersionChecks result; releasesKnown: false when the
+ * GitHub API was unavailable, so release-time CI could not be separated.
  */
-export function formatUsage({ humans, installs, versionChecks }) {
+export function formatUsage({ humans, installs, versionChecks, releasesKnown }) {
   const humansLine = `Likely humans: ${plural(num(humans?.visitors), "visitor")}, ${plural(num(humans?.page_views), "page view")}`;
+  const fromCi = (n) => (n ? `, +${n} from CI` : "");
 
   const total = installs.unix + installs.windows;
   let installPart = plural(total, "install");
   if (total) installPart += ` (${installs.unix} macOS/Linux, ${installs.windows} Windows)`;
-  if (installs.releaseTests) installPart += `, +${plural(installs.releaseTests, "release test")}`;
-  if (!installs.filtered) installPart += " (release tests not filtered: GitHub API unavailable)";
+  installPart += fromCi(installs.ci);
 
-  const checks = num(versionChecks?.checks);
-  let checkPart = plural(checks, "version check");
-  // Until forkzero/lattice#69 ships, the CLI checks GitHub, so zero is expected
-  if (checks) checkPart += ` from ${plural(num(versionChecks?.machines), "machine")}`;
-  else checkPart += " (CLI still checks GitHub, lattice#69)";
+  let checkPart = plural(versionChecks.checks, "version check");
+  if (versionChecks.checks) checkPart += ` from ${plural(versionChecks.machines, "machine")}`;
+  checkPart += fromCi(versionChecks.ci);
 
-  return [humansLine, `Lattice CLI: ${installPart} | ${checkPart}`];
+  const note = releasesKnown ? "" : " (release-time CI not separated: GitHub API unavailable)";
+  return [humansLine, `Lattice CLI: ${installPart} | ${checkPart}${note}`];
 }

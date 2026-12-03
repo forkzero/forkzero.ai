@@ -64,11 +64,13 @@ the counts are zero (`infra/analytics-report/usage.mjs`):
   fake a browser user agent fetch HTML only. Returning visitors whose browser
   cached the JS can be missed, so this undercounts slightly.
 - **Lattice CLI:** installer downloads by curl, wget or PowerShell, split
-  macOS/Linux and Windows. Downloads from 30 minutes before to 2 hours after
-  a Lattice GitHub release are the release workflow's E2E tests and are
-  shown separately. Version checks are requests with the CLI's `lattice/<version>`
-  user agent. The CLI still checks the GitHub API, so this reads 0 (with a
-  note) until a CLI release checks forkzero.ai (forkzero/lattice#69).
+  macOS/Linux and Windows, and version checks: the CLI (v0.2.14+, user agent
+  `lattice/<version>`) fetching `/lattice/latest.json`, counted as checks and
+  distinct machines (about daily active installs). Older CLIs check GitHub and
+  are not counted. Lattice CI is shown separately as "+N from CI": requests with
+  a `lattice-ci/` user agent, plus anything from 30 minutes before to 2 hours
+  after a Lattice GitHub release (the release workflow's E2E tests). The
+  release-time rule goes once all Lattice workflows send `lattice-ci/` (forkzero/lattice#71).
 
 ## Alarms
 

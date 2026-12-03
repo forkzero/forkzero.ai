@@ -30,7 +30,8 @@ import {
   installsSql,
   versionChecksSql,
   fetchRecentReleases,
-  classifyInstalls,
+  summarizeInstalls,
+  summarizeVersionChecks,
   formatUsage,
   plural,
   BOT_UA,
@@ -299,16 +300,17 @@ async function buildReport(dateOverride) {
 /** Likely humans, Lattice installs and version checks. Never throws, so the report still sends. */
 async function usageLines(dateFilter) {
   try {
-    const [humans, installRows, versionChecks, releases] = await Promise.all([
+    const releases = await fetchRecentReleases();
+    const [humans, installs, versionChecks] = await Promise.all([
       runQuery(humansSql(dateFilter)),
-      runQuery(installsSql(dateFilter)),
-      runQuery(versionChecksSql(dateFilter)),
-      fetchRecentReleases(),
+      runQuery(installsSql(dateFilter, releases)),
+      runQuery(versionChecksSql(dateFilter, releases)),
     ]);
     return formatUsage({
       humans: humans[0],
-      installs: classifyInstalls(installRows, releases),
-      versionChecks: versionChecks[0],
+      installs: summarizeInstalls(installs),
+      versionChecks: summarizeVersionChecks(versionChecks),
+      releasesKnown: releases !== null,
     });
   } catch (err) {
     return [`Usage unavailable: ${err?.message || err}`];

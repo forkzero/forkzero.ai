@@ -17,7 +17,7 @@ meta:
   - path: infra/analytics-report/monitor.mjs
     sha256: 423a16406efee14084d461e3abff4800dca5ddc700b07aaeb0fa60e7417660c6
   - path: infra/analytics-report/index.mjs
-    sha256: 4744c42a39aa4e8ef69daae8c91ccbed152bd4879889f8f5613494a2ff8c29a9
+    sha256: c9ab0fa8483558e4e5c3c795a17ca8c6b6b1f1ab438a7b8e805e979a6c02b926
   - path: infra/lib/monitoring-stack.ts
     sha256: 88c938255ab1869ea5f8b43bb71d59d7cee84e03292e9ca7ae2ada7bc3283356
   - path: infra/bin/forkzero-ai-infra.ts
@@ -37,11 +37,11 @@ meta:
   - path: Makefile
     sha256: b5eaed7e3d12968c32022f7fff0f2afbe8f34d5e63fcd9e1cafbbb05a0388a64
   - path: docs/MONITORING.md
-    sha256: 773ebdda49679e32f0800375aa174dd958976c35e11e98a54db8bb46b1df37f4
+    sha256: bba1534e4528d8c3a8b5c82e14ca9721f6ff463e4e71e0e9419840ec0f8acb13
   - path: docs/ADDING_A_PRODUCT.md
     sha256: 44d021fc69bc2014a85a3cac5ca811f1298fd76a9a19218bf8f26d38701f4e68
   test_command: make pre-push
-  verified_at: 2026-11-29T19:12:53.062547+00:00
+  verified_at: 2026-12-03T19:27:38.261346+00:00
 edges:
   satisfies:
   - target: REQ-WEB-015

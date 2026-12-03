@@ -23,9 +23,9 @@ meta:
   - path: Makefile
     sha256: b5eaed7e3d12968c32022f7fff0f2afbe8f34d5e63fcd9e1cafbbb05a0388a64
   - path: docs/MONITORING.md
-    sha256: 773ebdda49679e32f0800375aa174dd958976c35e11e98a54db8bb46b1df37f4
+    sha256: bba1534e4528d8c3a8b5c82e14ca9721f6ff463e4e71e0e9419840ec0f8acb13
   test_command: make pre-push
-  verified_at: 2026-11-29T19:13:06.697717+00:00
+  verified_at: 2026-12-03T19:27:38.272535+00:00
 edges:
   satisfies:
   - target: REQ-WEB-016
