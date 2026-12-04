@@ -89,8 +89,8 @@ describe('functions', () => {
 })
 
 describe('schedules', () => {
-  it('runs the report daily at 10:00 UTC and the monitor every 5 minutes', () => {
-    template.hasResourceProperties('AWS::Events::Rule', { ScheduleExpression: 'cron(0 10 * * ? *)' })
+  it('runs the report daily at 10:07 UTC and the monitor every 5 minutes', () => {
+    template.hasResourceProperties('AWS::Events::Rule', { ScheduleExpression: 'cron(7 10 * * ? *)' })
     template.hasResourceProperties('AWS::Events::Rule', { ScheduleExpression: 'rate(5 minutes)' })
   })
 })

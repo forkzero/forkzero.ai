@@ -36,7 +36,7 @@ daily emails.
 | What | When | Where it reports |
 |---|---|---|
 | **Monitor** (`forkzero-monitor` Lambda) | Every 5 minutes | CloudWatch metrics `Forkzero/Monitor` → alarms → `forkzero-alerts` email |
-| **Daily report** (`forkzero-daily-report` Lambda) | 10:00 UTC | `forkzero-daily-report` email; opens with the same health checks |
+| **Daily report** (`forkzero-daily-report` Lambda) | 10:07 UTC | `forkzero-daily-report` email; opens with the same health checks |
 | **Deploy / CI failure alert** (`.github/workflows/deploy.yml`) | When a deploy, its smoke tests, or CI on `main` fails | `forkzero-alerts` email |
 
 The monitor checks (`infra/analytics-report/checks.mjs`):

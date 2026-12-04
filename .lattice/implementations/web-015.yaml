@@ -1,9 +1,9 @@
 id: IMP-WEB-015
 type: implementation
 title: 'CDK monitoring stack: 5-minute monitor, alarms, deploy/CI alerts, health section in daily email'
-body: 'CDK stack ForkzeroAi-Monitoring (infra/lib/monitoring-stack.ts, app infra/bin/forkzero-ai-infra.ts) replaces the hand-made analytics resources and the old setup-analytics.sh. It creates topics forkzero-daily-report and forkzero-alerts (email subscriptions passed at deploy time), Lambdas forkzero-daily-report and forkzero-monitor from one asset that keeps the infra/ layout (analytics-report/*.mjs plus cloudfront-url-rewrite.js and cloudfront-site-paths.json for the drift check), schedules (10:00 UTC daily, every 5 minutes), alarms forkzero-health-checks-failing (2 of 3 runs), forkzero-monitor-not-running (15 min) and forkzero-daily-report-failed, all notifying forkzero-alerts on alarm and recovery, scoped IAM (Athena primary workgroup, Glue forkzero.cloudfront_logs, logs/results buckets, CloudFront reads, PutMetricData in Forkzero/Monitor), and sns:Publish on forkzero-alerts for the GitHub Actions deploy user. checks.mjs holds the route and drift checks (23 unit tests); test/monitoring-stack.test.ts asserts the stack and the exact asset contents. deploy.yml alerts on failed deploys/smoke tests and failed CI on main. make infra-diff / infra-deploy supply the distribution ID and require REPORT_EMAIL; CI runs the infra typecheck and tests. infra/scripts/remove-legacy-analytics.sh removes the old resources after the new email is confirmed. Runbook: docs/MONITORING.md. It also creates forkzero-analytics-readonly, a role for ad-hoc Athena queries by people: assumable only by IAM Identity Center (SSO) roles in the account (aws:PrincipalArn under role/aws-reserved/sso.amazonaws.com/), 1-hour sessions, sharing athenaStatements() with the daily report Lambda plus query listing/stopping and Glue table listing; S3 writes only to forkzero-athena-results. No IAM users or access keys.'
+body: 'CDK stack ForkzeroAi-Monitoring (infra/lib/monitoring-stack.ts, app infra/bin/forkzero-ai-infra.ts) replaces the hand-made analytics resources and the old setup-analytics.sh. It creates topics forkzero-daily-report and forkzero-alerts (email subscriptions passed at deploy time), Lambdas forkzero-daily-report and forkzero-monitor from one asset that keeps the infra/ layout (analytics-report/*.mjs plus cloudfront-url-rewrite.js and cloudfront-site-paths.json for the drift check), schedules (10:00 UTC daily, every 5 minutes), alarms forkzero-health-checks-failing (2 of 3 runs), forkzero-monitor-not-running (15 min) and forkzero-daily-report-failed, all notifying forkzero-alerts on alarm and recovery, scoped IAM (Athena primary workgroup, Glue forkzero.cloudfront_logs, logs/results buckets, CloudFront reads, PutMetricData in Forkzero/Monitor), and sns:Publish on forkzero-alerts for the GitHub Actions deploy user. checks.mjs holds the route and drift checks (23 unit tests); test/monitoring-stack.test.ts asserts the stack and the exact asset contents. deploy.yml alerts on failed deploys/smoke tests and failed CI on main. make infra-diff / infra-deploy supply the distribution ID and require REPORT_EMAIL; CI runs the infra typecheck and tests. infra/scripts/remove-legacy-analytics.sh removes the old resources after the new email is confirmed. Runbook: docs/MONITORING.md. It also creates forkzero-analytics-readonly, a role for ad-hoc Athena queries by people: assumable only by IAM Identity Center (SSO) roles in the account (aws:PrincipalArn under role/aws-reserved/sso.amazonaws.com/), 1-hour sessions, sharing athenaStatements() with the daily report Lambda plus query listing/stopping and Glue table listing; S3 writes only to forkzero-athena-results. No IAM users or access keys. The daily report runs at 10:07 UTC (off the hour, when Athena''s shared queue is busiest) with a 10-minute timeout; it runs the health checks and all Athena queries in parallel under one 8-minute deadline with backoff polling, because Athena can queue a query for minutes (253s on 2026-12-04) though each runs in seconds.'
 status: active
-version: 1.0.2
+version: 1.0.3
 created_at: 2026-11-21T15:42:28.578477+00:00
 created_by: agent:claude-opus-5-5
 requested_by: George Moon <george.moon@gmail.com>
@@ -17,13 +17,13 @@ meta:
   - path: infra/analytics-report/monitor.mjs
     sha256: 423a16406efee14084d461e3abff4800dca5ddc700b07aaeb0fa60e7417660c6
   - path: infra/analytics-report/index.mjs
-    sha256: c9ab0fa8483558e4e5c3c795a17ca8c6b6b1f1ab438a7b8e805e979a6c02b926
+    sha256: bf7cdca487514ca5a4d760037e7110bf49402c121364434b203b070d742c9e78
   - path: infra/lib/monitoring-stack.ts
-    sha256: c01663ce6e4ccb721368a968cdc7b01a776a4bdf86d21f39065f1da31d391246
+    sha256: 372156c9e4c08e75363bb29c9fcee053bc669f2d1d682bd57ecaa6a727095490
   - path: infra/bin/forkzero-ai-infra.ts
     sha256: 2d8bfb6ec6dc72d4e719b630be6b5a842e36c4bec0d31c17655a7dc436dcaea7
   - path: infra/test/monitoring-stack.test.ts
-    sha256: 7c079c73925db75229a124acd1c303b422c423529bdb7214c0d17d37e7be43f9
+    sha256: 1244b4e88bd535b6871b6795155e14b4309de126ac5d4759267c0851d6fde227
   - path: infra/scripts/remove-legacy-analytics.sh
     sha256: 6de84c88beaa958a292a9f97ea67fcf3b0db433883a63d7b84bab66c99bbd447
   - path: infra/setup-cloudfront.sh
@@ -37,11 +37,11 @@ meta:
   - path: Makefile
     sha256: b5eaed7e3d12968c32022f7fff0f2afbe8f34d5e63fcd9e1cafbbb05a0388a64
   - path: docs/MONITORING.md
-    sha256: f9b49a4dbb54057645dd13ce7e05cb7239d2a65afe54b8995af8fd54c1a3a74b
+    sha256: 52517dea2d0cfa634990ccb077a62b82acfe0a4abf5e88ed69533de8692fcd8d
   - path: docs/ADDING_A_PRODUCT.md
     sha256: 44d021fc69bc2014a85a3cac5ca811f1298fd76a9a19218bf8f26d38701f4e68
   test_command: make pre-push
-  verified_at: 2026-12-03T21:11:50.609210+00:00
+  verified_at: 2026-12-04T14:23:00.696191+00:00
 edges:
   satisfies:
   - target: REQ-WEB-015

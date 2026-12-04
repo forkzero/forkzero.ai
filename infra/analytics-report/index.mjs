@@ -44,14 +44,21 @@ const TOPIC_ARN = process.env.SNS_TOPIC_ARN;
 const DATABASE = process.env.ATHENA_DATABASE || "forkzero";
 const OUTPUT = process.env.ATHENA_OUTPUT || "s3://forkzero-athena-results/";
 
-const POLL_INTERVAL_MS = 1000;
-const MAX_POLLS = 30;
+/**
+ * Athena's shared on-demand capacity can queue a query for minutes (253s seen
+ * at 10:00 UTC on 2026-12-04) though it runs in seconds, so all queries share
+ * one deadline instead of a short per-query limit. Keep it under the Lambda
+ * timeout (10 min, monitoring-stack.ts) with room to format and publish.
+ */
+const QUERY_BUDGET_MS = 8 * 60 * 1000;
+const POLL_MIN_MS = 1000;
+const POLL_MAX_MS = 5000;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function runQuery(sql) {
+async function runQuery(sql, deadline) {
   const start = await athena.send(
     new StartQueryExecutionCommand({
       QueryString: sql,
@@ -61,19 +68,18 @@ async function runQuery(sql) {
   );
   const executionId = start.QueryExecutionId;
 
-  for (let i = 0; i < MAX_POLLS; i++) {
+  for (let wait = POLL_MIN_MS; ; wait = Math.min(wait * 1.5, POLL_MAX_MS)) {
     const resp = await athena.send(
       new GetQueryExecutionCommand({ QueryExecutionId: executionId })
     );
-    const state = resp.QueryExecution.Status.State;
+    const { State: state, StateChangeReason: reason = "" } = resp.QueryExecution.Status;
 
     if (state === "SUCCEEDED") break;
-    if (state === "FAILED" || state === "CANCELLED") {
-      const reason = resp.QueryExecution.Status.StateChangeReason || "";
-      throw new Error(`Query ${state}: ${reason}`);
+    if (state === "FAILED" || state === "CANCELLED") throw new Error(`Query ${state}: ${reason}`);
+    if (Date.now() + wait > deadline) {
+      throw new Error(`Query still ${state.toLowerCase()} after ${QUERY_BUDGET_MS / 60000} min`);
     }
-    await sleep(POLL_INTERVAL_MS);
-    if (i === MAX_POLLS - 1) throw new Error(`Query still running after ${MAX_POLLS}s`);
+    await sleep(wait);
   }
 
   const results = await athena.send(
@@ -117,29 +123,27 @@ function formatBytes(bytes) {
 }
 
 async function buildReport(dateOverride) {
-  const health = await checkHealth();
   const { dateStr, display } = dateOverride
     ? { dateStr: dateOverride, display: dateOverride }
     : yesterday();
   // Exclude the 5-minute monitor's own requests (user agent from checks.mjs)
   const dateFilter = `"date" = DATE '${dateStr}' AND cs_user_agent NOT LIKE 'forkzero-monitor%'`;
 
-  const usage = await usageLines(dateFilter);
+  // Everything runs in parallel: queue waits overlap instead of adding up.
+  const deadline = Date.now() + QUERY_BUDGET_MS;
+  const query = (sql) => runQuery(sql, deadline);
 
   // 1. Overview: requests, unique IPs, bandwidth
-  const overview = await runQuery(`
+  const overviewSql = `
     SELECT COUNT(*) AS total_requests,
            COUNT(DISTINCT c_ip) AS unique_ips,
            SUM(sc_bytes) AS total_bytes
     FROM cloudfront_logs
     WHERE ${dateFilter}
-  `);
-  const total = overview[0]?.total_requests || "0";
-  const unique = overview[0]?.unique_ips || "0";
-  const totalBytes = parseInt(overview[0]?.total_bytes || "0", 10);
+  `;
 
   // 2. Status code breakdown
-  const statuses = await runQuery(`
+  const statusesSql = `
     SELECT CASE
              WHEN sc_status BETWEEN 200 AND 299 THEN '2xx'
              WHEN sc_status BETWEEN 300 AND 399 THEN '3xx'
@@ -152,19 +156,19 @@ async function buildReport(dateOverride) {
     WHERE ${dateFilter}
     GROUP BY 1
     ORDER BY 1
-  `);
+  `;
 
   // 3. Cache hit rate
-  const cache = await runQuery(`
+  const cacheSql = `
     SELECT x_edge_result_type AS result_type, COUNT(*) AS cnt
     FROM cloudfront_logs
     WHERE ${dateFilter}
     GROUP BY x_edge_result_type
     ORDER BY cnt DESC
-  `);
+  `;
 
   // 4. Top 10 pages by hits (exclude static assets)
-  const pages = await runQuery(`
+  const pagesSql = `
     SELECT cs_uri_stem AS uri, COUNT(*) AS hits
     FROM cloudfront_logs
     WHERE ${dateFilter}
@@ -183,10 +187,10 @@ async function buildReport(dateOverride) {
     GROUP BY cs_uri_stem
     ORDER BY hits DESC
     LIMIT 10
-  `);
+  `;
 
   // 5. Top 5 referrers
-  const referrers = await runQuery(`
+  const referrersSql = `
     SELECT cs_referer AS referrer, COUNT(*) AS hits
     FROM cloudfront_logs
     WHERE ${dateFilter}
@@ -195,10 +199,10 @@ async function buildReport(dateOverride) {
     GROUP BY cs_referer
     ORDER BY hits DESC
     LIMIT 5
-  `);
+  `;
 
   // 6. Top 5 user agents (excluding bots)
-  const agents = await runQuery(`
+  const agentsSql = `
     SELECT cs_user_agent AS useragent, COUNT(*) AS hits
     FROM cloudfront_logs
     WHERE ${dateFilter}
@@ -206,10 +210,10 @@ async function buildReport(dateOverride) {
     GROUP BY cs_user_agent
     ORDER BY hits DESC
     LIMIT 5
-  `);
+  `;
 
   // 7. Bot traffic
-  const bots = await runQuery(`
+  const botsSql = `
     SELECT cs_user_agent AS bot, COUNT(*) AS hits
     FROM cloudfront_logs
     WHERE ${dateFilter}
@@ -217,16 +221,25 @@ async function buildReport(dateOverride) {
     GROUP BY cs_user_agent
     ORDER BY hits DESC
     LIMIT 5
-  `);
+  `;
 
   // 8. Hourly traffic distribution
-  const hourly = await runQuery(`
+  const hourlySql = `
     SELECT SUBSTR("time", 1, 2) AS hour, COUNT(*) AS hits
     FROM cloudfront_logs
     WHERE ${dateFilter}
     GROUP BY SUBSTR("time", 1, 2)
     ORDER BY hour
-  `);
+  `;
+
+  const [health, usage, overview, statuses, cache, pages, referrers, agents, bots, hourly] = await Promise.all([
+    checkHealth(),
+    usageLines(dateFilter, query),
+    ...[overviewSql, statusesSql, cacheSql, pagesSql, referrersSql, agentsSql, botsSql, hourlySql].map(query),
+  ]);
+  const total = overview[0]?.total_requests || "0";
+  const unique = overview[0]?.unique_ips || "0";
+  const totalBytes = parseInt(overview[0]?.total_bytes || "0", 10);
 
   // Format report
   const lines = [`forkzero.ai — ${display}`, "", ...health.lines, "", ...usage, ""];
@@ -298,13 +311,13 @@ async function buildReport(dateOverride) {
 }
 
 /** Likely humans, Lattice installs and version checks. Never throws, so the report still sends. */
-async function usageLines(dateFilter) {
+async function usageLines(dateFilter, query) {
   try {
     const releases = await fetchRecentReleases();
     const [humans, installs, versionChecks] = await Promise.all([
-      runQuery(humansSql(dateFilter)),
-      runQuery(installsSql(dateFilter, releases)),
-      runQuery(versionChecksSql(dateFilter, releases)),
+      query(humansSql(dateFilter)),
+      query(installsSql(dateFilter, releases)),
+      query(versionChecksSql(dateFilter, releases)),
     ]);
     return formatUsage({
       humans: humans[0],

@@ -149,7 +149,7 @@ export class MonitoringStack extends cdk.Stack {
         }),
       })
 
-    const dailyReport = makeFunction('DailyReport', 'forkzero-daily-report', 'analytics-report/index.handler', cdk.Duration.minutes(2), {
+    const dailyReport = makeFunction('DailyReport', 'forkzero-daily-report', 'analytics-report/index.handler', cdk.Duration.minutes(10), {
       SNS_TOPIC_ARN: this.reportTopic.topicArn,
       ATHENA_DATABASE: 'forkzero',
       ATHENA_OUTPUT: `s3://${RESULTS_BUCKET}/`,
@@ -200,8 +200,9 @@ export class MonitoringStack extends cdk.Stack {
 
     // ---- Schedules ----
     new events.Rule(this, 'DailyReportSchedule', {
-      description: 'Daily analytics report at 10:00 UTC',
-      schedule: events.Schedule.cron({ hour: '10', minute: '0' }),
+      // Off the hour: Athena's shared queue is busiest at :00 (queued 4+ min on 2026-12-04)
+      description: 'Daily analytics report at 10:07 UTC',
+      schedule: events.Schedule.cron({ hour: '10', minute: '7' }),
       targets: [new targets.LambdaFunction(dailyReport, { retryAttempts: 2 })],
     })
     new events.Rule(this, 'MonitorSchedule', {
