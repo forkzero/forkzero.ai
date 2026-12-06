@@ -34,6 +34,7 @@ import {
   summarizeVersionChecks,
   formatUsage,
   plural,
+  probeIpsSql,
   BOT_UA,
 } from "./usage.mjs";
 
@@ -132,6 +133,15 @@ async function buildReport(dateOverride) {
   // Everything runs in parallel: queue waits overlap instead of adding up.
   const deadline = Date.now() + QUERY_BUDGET_MS;
   const query = (sql) => runQuery(sql, deadline);
+  // Scanners can be most of the traffic; keep them out of pages, referrers and user agents
+  const notProbe = `c_ip NOT IN (${probeIpsSql(dateFilter)})`;
+
+  // 0. Scanners, summarized in one line
+  const scannersSql = `
+    SELECT COUNT(*) AS requests, COUNT(DISTINCT c_ip) AS ips
+    FROM cloudfront_logs
+    WHERE ${dateFilter} AND c_ip IN (${probeIpsSql(dateFilter)})
+  `;
 
   // 1. Overview: requests, unique IPs, bandwidth
   const overviewSql = `
@@ -172,6 +182,7 @@ async function buildReport(dateOverride) {
     SELECT cs_uri_stem AS uri, COUNT(*) AS hits
     FROM cloudfront_logs
     WHERE ${dateFilter}
+      AND ${notProbe}
       AND cs_uri_stem NOT LIKE '%.js'
       AND cs_uri_stem NOT LIKE '%.css'
       AND cs_uri_stem NOT LIKE '%.png'
@@ -194,6 +205,7 @@ async function buildReport(dateOverride) {
     SELECT cs_referer AS referrer, COUNT(*) AS hits
     FROM cloudfront_logs
     WHERE ${dateFilter}
+      AND ${notProbe}
       AND cs_referer != '-'
       AND cs_referer NOT LIKE '%forkzero.ai%'
     GROUP BY cs_referer
@@ -206,6 +218,7 @@ async function buildReport(dateOverride) {
     SELECT cs_user_agent AS useragent, COUNT(*) AS hits
     FROM cloudfront_logs
     WHERE ${dateFilter}
+      AND ${notProbe}
       AND NOT regexp_like(lower(cs_user_agent), '${BOT_UA}')
     GROUP BY cs_user_agent
     ORDER BY hits DESC
@@ -232,10 +245,10 @@ async function buildReport(dateOverride) {
     ORDER BY hour
   `;
 
-  const [health, usage, overview, statuses, cache, pages, referrers, agents, bots, hourly] = await Promise.all([
+  const [health, usage, overview, statuses, cache, pages, referrers, agents, bots, hourly, scanners] = await Promise.all([
     checkHealth(),
     usageLines(dateFilter, query),
-    ...[overviewSql, statusesSql, cacheSql, pagesSql, referrersSql, agentsSql, botsSql, hourlySql].map(query),
+    ...[overviewSql, statusesSql, cacheSql, pagesSql, referrersSql, agentsSql, botsSql, hourlySql, scannersSql].map(query),
   ]);
   const total = overview[0]?.total_requests || "0";
   const unique = overview[0]?.unique_ips || "0";
@@ -244,6 +257,12 @@ async function buildReport(dateOverride) {
   // Format report
   const lines = [`forkzero.ai — ${display}`, "", ...health.lines, "", ...usage, ""];
   lines.push(`Requests: ${total} | Unique IPs: ${unique} | Bandwidth: ${formatBytes(totalBytes)}`);
+  const scannerRequests = Number(scanners[0]?.requests || 0);
+  if (scannerRequests) {
+    lines.push(
+      `Scanners: ${plural(scannerRequests, "request")} from ${plural(Number(scanners[0].ips), "IP")}, left out of pages, referrers and user agents`,
+    );
+  }
 
   // Status codes
   if (statuses.length) {

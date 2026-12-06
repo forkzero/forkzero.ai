@@ -1,9 +1,9 @@
 id: IMP-WEB-017
 type: implementation
 title: Usage lines in the daily report (usage.mjs)
-body: 'infra/analytics-report/usage.mjs fetches recent Lattice release times from the GitHub API (null on failure, never throws), then builds three Athena queries from the report date filter: likely humans; installer GETs and latest.json checks, each grouped by a ciSql() boolean (lattice-ci/ user agent, or within 30 min before to 2 h after a release, compared in epoch seconds; non-numeric release values are dropped so only numbers reach the SQL). Grouping in SQL keeps results to a few rows and lets distinct machines exclude CI. summarizeInstalls/summarizeVersionChecks turn rows into counts and formatUsage prints the two lines with "+N from CI" and a note when release times were unavailable. BOT_UA is the one bot pattern, shared with the report bot and user-agent sections in index.mjs. index.mjs runs usageLines(), which never throws, so a usage failure prints "Usage unavailable" and the report still sends. usage.test.mjs covers the date filter, ciSql windows and fallbacks, summaries, GitHub failures and formatting; the stack test lists usage.mjs in the Lambda asset. Checked against real logs: 2026-11-21 gives 9 CI installs; 2026-11-29 (v0.2.14 release) gives 2 CI installs and 9 CI version checks from 9 machines, 0 user checks; 2026-12-02 gives zeros.'
+body: 'infra/analytics-report/usage.mjs fetches recent Lattice release times from the GitHub API (null on failure, never throws), then builds three Athena queries from the report date filter: likely humans; installer GETs and latest.json checks, each grouped by a ciSql() boolean (lattice-ci/ user agent, or within 30 min before to 2 h after a release, compared in epoch seconds; non-numeric release values are dropped so only numbers reach the SQL). Grouping in SQL keeps results to a few rows and lets distinct machines exclude CI. summarizeInstalls/summarizeVersionChecks turn rows into counts and formatUsage prints the two lines with "+N from CI" and a note when release times were unavailable. BOT_UA is the one bot pattern, shared with the report bot and user-agent sections in index.mjs. index.mjs runs usageLines(), which never throws, so a usage failure prints "Usage unavailable" and the report still sends. usage.test.mjs covers the date filter, ciSql windows and fallbacks, summaries, GitHub failures and formatting; the stack test lists usage.mjs in the Lambda asset. Checked against real logs: 2026-11-21 gives 9 CI installs; 2026-11-29 (v0.2.14 release) gives 2 CI installs and 9 CI version checks from 9 machines, 0 user checks; 2026-12-02 gives zeros. probeIpsSql() is the shared probe rule (mostly 3xx/4xx except 304, or a PROBE_PATHS request), used by humansSql and by index.mjs to filter top pages, referrers and user agents and to count the Scanners line. Checked 2026-11-28..12-04: identical human counts except 2026-12-03, where it correctly drops a Chrome-UA recon crawler that fetched every JS chunk and then /.git/config; Dec 4 scanners: 6816 requests from 81 IPs.'
 status: active
-version: 1.0.2
+version: 1.0.3
 created_at: 2026-11-29T18:30:35.600715+00:00
 created_by: agent:claude-opus-5-5
 requested_by: George Moon <george.moon@gmail.com>
@@ -11,19 +11,19 @@ meta:
   language: javascript
   files:
   - path: infra/analytics-report/usage.mjs
-    sha256: 3492ccead179c99e8b372bd9620e3d6591071e2f81cda8d3007f8c48a312ad43
+    sha256: b7e9b4ff79efd62f078b464324693f636b857947f52073d0b20af4d883c89ce2
   - path: infra/analytics-report/usage.test.mjs
-    sha256: 115fe9ee1745981a0bcabd5189d7608c9e8e3050faf0ca97d37cd2f1bdcaa476
+    sha256: 1de9d7cf5f88c27a6c89c415529c590a706da22be4751f827a0aa3aa1633af36
   - path: infra/analytics-report/index.mjs
-    sha256: bf7cdca487514ca5a4d760037e7110bf49402c121364434b203b070d742c9e78
+    sha256: 213f224ffc690cfd5ce9c957d040b2d2e4da64bfe23d8d88a996b37f1d6d1df1
   - path: infra/test/monitoring-stack.test.ts
     sha256: 1244b4e88bd535b6871b6795155e14b4309de126ac5d4759267c0851d6fde227
   - path: docs/MONITORING.md
-    sha256: 52517dea2d0cfa634990ccb077a62b82acfe0a4abf5e88ed69533de8692fcd8d
+    sha256: a394c9a2c056a2f32af37b787a099d42146ca7208b74bfb1b882b6b7f5890988
   test_command: make pre-push
-  verified_at: 2026-12-04T14:23:00.720769+00:00
+  verified_at: 2026-12-06T00:36:11.906580+00:00
 edges:
   satisfies:
   - target: REQ-WEB-017
-    version: 1.0.2
+    version: 1.0.3
     rationale: tests pass

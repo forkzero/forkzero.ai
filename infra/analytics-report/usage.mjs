@@ -20,6 +20,23 @@ export const BOT_UA = "bot|crawl|spider|slurp|preview|headless|lighthouse|extern
 /** Non-browser tools, also excluded from likely humans. */
 const TOOL_UA = "scan|python|curl|wget|go-http|java|monitor|powershell";
 
+/** Paths no visitor asks for on this site (no PHP, no WordPress); matched against lower(cs_uri_stem). */
+const PROBE_PATHS = "\\.php|/wp-|/\\.env|/\\.git|xmlrpc";
+
+/**
+ * IPs that are probing rather than browsing: most of their responses that day
+ * were 3xx or 4xx (scanners walking /.env, /admin, /.well-known/ get 404s and
+ * directory redirects; a browser mostly gets 200 or 304), or they asked for a
+ * probe path. A subquery, for `c_ip IN (...)` / `c_ip NOT IN (...)`.
+ */
+export function probeIpsSql(dateFilter) {
+  return `
+    SELECT c_ip FROM cloudfront_logs WHERE ${dateFilter} GROUP BY c_ip
+    HAVING avg(if(sc_status BETWEEN 300 AND 499 AND sc_status <> 304, 1.0, 0.0)) > 0.5
+        OR max(if(regexp_like(lower(cs_uri_stem), '${PROBE_PATHS}'), 1, 0)) = 1
+  `;
+}
+
 /**
  * Likely humans: browser user agents (not bots or tools), not probe IPs (more
  * than half of the IP's requests that day were 4xx), and the IP loaded the
@@ -28,16 +45,12 @@ const TOOL_UA = "scan|python|curl|wget|go-http|java|monitor|powershell";
  */
 export function humansSql(dateFilter) {
   return `
-    WITH day AS (SELECT * FROM cloudfront_logs WHERE ${dateFilter}),
-    probes AS (
-      SELECT c_ip FROM day GROUP BY c_ip
-      HAVING avg(if(sc_status BETWEEN 400 AND 499, 1.0, 0.0)) > 0.5
-    ),
-    browsers AS (
-      SELECT * FROM day
-      WHERE cs_user_agent LIKE 'Mozilla/%'
+    WITH browsers AS (
+      SELECT * FROM cloudfront_logs
+      WHERE ${dateFilter}
+        AND cs_user_agent LIKE 'Mozilla/%'
         AND NOT regexp_like(lower(cs_user_agent), '${BOT_UA}|${TOOL_UA}')
-        AND c_ip NOT IN (SELECT c_ip FROM probes)
+        AND c_ip NOT IN (${probeIpsSql(dateFilter)})
     ),
     js_ips AS (SELECT DISTINCT c_ip FROM browsers WHERE cs_uri_stem LIKE '/assets/%.js'),
     views AS (

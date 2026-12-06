@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   humansSql,
+  probeIpsSql,
   installsSql,
   versionChecksSql,
   fetchRecentReleases,
@@ -16,9 +17,13 @@ const RELEASE = Date.parse("2026-11-21T15:08:00Z");
 
 // The SQL itself was checked against real logs; here we only check it is scoped to the report's day.
 it("all queries use the report's date filter", () => {
-  for (const sql of [humansSql(FILTER), installsSql(FILTER, [RELEASE]), versionChecksSql(FILTER, null)]) {
+  for (const sql of [humansSql(FILTER), probeIpsSql(FILTER), installsSql(FILTER, [RELEASE]), versionChecksSql(FILTER, null)]) {
     expect(sql).toContain(FILTER);
   }
+});
+
+it("likely humans excludes probe IPs", () => {
+  expect(humansSql(FILTER)).toContain(`c_ip NOT IN (${probeIpsSql(FILTER)})`);
 });
 
 describe("ciSql", () => {

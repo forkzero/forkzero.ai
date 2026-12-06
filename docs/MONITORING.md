@@ -56,11 +56,17 @@ The monitor checks (`infra/analytics-report/checks.mjs`):
 Monitor requests use the user agent `forkzero-monitor/1.0`, which the daily
 report excludes from traffic numbers.
 
+The report's top pages, referrers and user agents leave out probe IPs; a
+`Scanners:` line counts them instead (often most of the day's requests).
+
 After the health checks, the daily report prints two usage lines, even when
 the counts are zero (`infra/analytics-report/usage.mjs`):
 
 - **Likely humans:** visitors and page views from real browsers (not bots,
-  tools or probe IPs) that also loaded the site's JavaScript. Scanners that
+  tools or probe IPs) that also loaded the site's JavaScript. A probe IP got
+  mostly 3xx/4xx responses that day (scanners walking `/.env`, `/admin`,
+  `/.well-known/`), or asked for a path no visitor would (`.php`, `/wp-`,
+  `/.env`, `/.git`, `xmlrpc`). Scanners that
   fake a browser user agent fetch HTML only. Returning visitors whose browser
   cached the JS can be missed, so this undercounts slightly.
 - **Lattice CLI:** installer downloads by curl, wget or PowerShell, split
